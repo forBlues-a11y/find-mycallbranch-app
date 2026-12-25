@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ค้นหาสาขาใกล้ลูกค้า</title>
+<meta name="claude:search" content="เครื่องมือค้นหาสาขาใกล้ลูกค้าจากพิกัดหรือลิงก์ Google Maps แสดงวิธีเดินทาง เวลาทำการ และจัดการข้อมูลสาขาร่วมกันได้">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;--bg:#f3f6f8;--card:#fff;--ink:#14232e;--mute:#556773;--line:#cdd8df;--brand:#0b5d66;--on:#fff;--sign:#ffd23f;padding-top:env(safe-area-inset-top,0);padding-bottom:env(safe-area-inset-bottom,0);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1a21;--card:#17262f;--ink:#e8f0f3;--mute:#9fb2bd;--line:#2f434f;--brand:#53c2c9;--on:#06272b;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1a21;--card:#17262f;--ink:#e8f0f3;--mute:#9fb2bd;--line:#2f434f;--brand:#53c2c9;--on:#06272b;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0)}*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans Thai",sans-serif}
+main{max-width:640px;margin:auto;padding:16px}
+h1{font-size:1.5rem;margin:8px 0}h2{font-size:1.1rem;margin:0}
+input,textarea,select,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:10px;width:100%}
+button{width:auto;cursor:pointer}.go{background:var(--brand);color:var(--on);border-color:var(--brand);font-weight:700}
+:focus-visible{outline:3px solid var(--sign);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;align-items:center}
+.res{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:12px 0;overflow:hidden}
+.head{display:flex;justify-content:space-between;gap:8px;padding:10px 14px;background:var(--brand);color:var(--on)}
+.km{background:var(--sign);color:#14232e;border-radius:6px;padding:0 8px;font-weight:700;white-space:nowrap}
+.body{padding:10px 14px;white-space:pre-line;overflow-wrap:anywhere}
+a{color:var(--brand);font-weight:700}
+.mute{color:var(--mute);font-size:.9rem}
+details{border-top:1px solid var(--line);padding:12px 0}summary{cursor:pointer;font-weight:700}
+.item{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:6px 0;align-items:center}
+</style></head><body><main>
+<h1>ค้นหาสาขาใกล้ลูกค้า</h1>
+<p class="mute" id="state">กำลังโหลดข้อมูลสาขา…</p>
+<label for="loc">พิกัดหรือลิงก์ Google Maps ของลูกค้า</label>
+<input id="loc" placeholder="13.7563, 100.5018" autocomplete="off">
+<div class="row"><button class="go" id="find">ค้นหาสาขาใกล้สุด</button><select id="svc" style="width:auto" aria-label="บริการ"><option value="">ทุกบริการ</option><option value="คืน">รับคืนเครื่อง</option><option value="หลัง">หลังการขาย</option></select><button id="demo" hidden>ลองด้วยข้อมูลตัวอย่าง</button></div>
+<p class="mute">พิกัดลูกค้าใช้คำนวณบนหน้านี้เท่านั้น ไม่ถูกบันทึก ระยะทางเป็นเส้นตรง ให้กดนำทางเพื่อดูเส้นทางจริง</p>
+<div id="out" aria-live="polite"></div>
+
+<details id="manage"><summary>จัดการข้อมูลสาขา (<span id="count">0</span>)</summary>
+<p class="mute">แก้ไขได้เฉพาะเจ้าของหน้าและผู้ที่ได้สิทธิ์แก้ไข</p>
+<form id="f" onsubmit="return false">
+<input name="name" placeholder="ชื่อสาขา" aria-label="ชื่อสาขา">
+<input name="addr" placeholder="ที่อยู่ เขต จังหวัด" aria-label="ที่อยู่">
+<input name="coord" placeholder="พิกัด หรือลิงก์ Google Maps แบบยาว" aria-label="พิกัด">
+<textarea name="travel" rows="3" placeholder="วิธีเดินทาง" aria-label="วิธีเดินทาง"></textarea>
+<input name="hours" placeholder="เวลาทำการ" aria-label="เวลาทำการ">
+<input name="tel" placeholder="เบอร์สาขา" aria-label="เบอร์สาขา">
+<input name="service" placeholder="บริการ เช่น รับคืนเครื่อง, หลังการขาย" aria-label="บริการ">
+<select name="status" aria-label="สถานะ"><option>เปิด</option><option>ปิด</option></select>
+<div class="row"><button class="go" id="save">บันทึกสาขา</button><button type="reset" id="clear">ล้างฟอร์ม</button></div></form>
+<h2>นำเข้าหลายสาขาจาก Excel</h2>
+<p class="mute">คัดลอกแถวจาก Excel แล้ววาง เรียงคอลัมน์: ชื่อ, ที่อยู่, ละติจูด, ลองจิจูด, วิธีเดินทาง, เวลาทำการ, เบอร์, บริการ, สถานะ ชื่อซ้ำจะถูกเขียนทับ</p>
+<textarea id="bulk" rows="4" aria-label="ข้อมูลจาก Excel"></textarea>
+<div class="row"><button id="imp">นำเข้า</button><button id="exp">คัดลอกข้อมูลทั้งหมด (สำรอง)</button></div>
+<p id="msg" role="status"></p>
+<div id="list"></div></details>
+</main>
+<script>
+const $=id=>document.getElementById(id),F=$('f').elements;
+let db=null,data=[],demo=false,editing=null,ready=false;
+const K=['name','addr','lat','lng','travel','hours','tel','service','status'];
+const el=(t,txt,c)=>{const e=document.createElement(t);if(txt!=null)e.textContent=txt;if(c)e.className=c;return e};
+const say=t=>$('msg').textContent=t;
+function coords(s){try{s=decodeURIComponent(s)}catch(e){}
+ const n='(-?\\d{1,3}\\.\\d+)';
+ for(const r of [`!3d${n}!4d${n}`,`[?&](?:q|query|destination)=${n},\\s*\\+?${n}`,`@${n},${n}`,`^\\s*\\(?${n}\\s*[, ]\\s*${n}\\)?\\s*$`]){
+  const m=s.match(new RegExp(r));if(m&&Math.abs(+m[1])<=90&&Math.abs(+m[2])<=180)return[+m[1],+m[2]]}
+ return null}
+const km=(a,b,c,d)=>{const r=x=>x*Math.PI/180;return 12742*Math.asin(Math.sqrt(Math.sin(r(c-a)/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(r(d-b)/2)**2))};
+const idOf=n=>{let a=5381,b=52711;for(const ch of n.trim()){const c=ch.codePointAt(0);a=(a*33^c)>>>0;b=(b*31^c)>>>0}return'b'+a.toString(36)+b.toString(36)};
+function local(){try{localStorage.setItem('branches',JSON.stringify(data.filter(x=>!x.demo)))}catch(e){}}
+async function put(o){const id=idOf(o.name);if(db)await db.doc('branches/'+id).set(o);else{data=data.filter(x=>x.id!==id).concat({...o,id});local();render()}return id}
+async function del(id){if(db)await db.doc('branches/'+id).delete();else{data=data.filter(x=>x.id!==id);local();render()}}
+const fail=e=>say(e&&e.code==='invalid_argument'?'บันทึกไม่ได้ คุณอาจไม่มีสิทธิ์แก้ไข ให้ติดต่อผู้ดูแล':'บันทึกไม่สำเร็จ ลองอีกครั้ง');
+function render(){
+ $('count').textContent=data.length;
+ $('demo').hidden=!(ready&&!data.length);
+ $('list').replaceChildren(...[...data].sort((a,b)=>String(a.name).localeCompare(String(b.name),'th')).map(b=>{
+  const row=el('div',null,'item'),btns=el('span'),e=el('button','แก้ไข'),x=el('button','ลบ');
+  e.onclick=()=>{editing=b.id;for(const k of K)if(F[k])F[k].value=b[k]??'';F.coord.value=b.lat+', '+b.lng;F.name.focus()};
+  x.onclick=()=>{if(x.textContent==='ลบ'){x.textContent='กดอีกครั้งเพื่อลบ';return}del(b.id).catch(fail)};
+  btns.append(e,' ',x);row.append(el('span',b.name+(b.status==='ปิด'?' (ปิด)':'')),btns);return row}));
+ if($('out').childElementCount)search()}
+function search(){
+ const out=$('out'),p=coords($('loc').value),s=$('svc').value;out.replaceChildren();
+ if(!p){out.append(el('p',/goo\.gl/.test($('loc').value)?'ลิงก์แบบสั้นอ่านพิกัดไม่ได้ ให้เปิดลิงก์แล้วคัดลอกพิกัดมาวาง':'อ่านพิกัดไม่ได้ ให้วางรูปแบบ 13.7563, 100.5018'));return}
+ const top=data.filter(b=>b.status!=='ปิด'&&(!s||String(b.service||'').includes(s))).map(b=>({...b,d:km(p[0],p[1],+b.lat,+b.lng)})).sort((a,b)=>a.d-b.d).slice(0,3);
+ if(!top.length){out.append(el('p','ยังไม่มีสาขาที่ตรงเงื่อนไข เพิ่มได้ที่ "จัดการข้อมูลสาขา"'));return}
+ for(const b of top){
+  const c=el('section',null,'res'),h=el('div',null,'head'),body=el('div',null,'body'),row=el('div',null,'row');
+  h.append(el('h2',b.name),el('span',b.d.toFixed(1)+' กม.','km'));
+  const info=[b.addr,b.travel&&'การเดินทาง: '+b.travel,b.hours&&'เวลาทำการ: '+b.hours,b.tel&&'โทร: '+b.tel].filter(Boolean).join('\n');
+  body.append(el('div',info));
+  const map=`https://www.google.com/maps/dir/?api=1&destination=${+b.lat},${+b.lng}`;
+  const a=el('a','นำทางจากจุดลูกค้า');a.href=map+`&origin=${p[0]},${p[1]}`;a.target='_blank';a.rel='noopener';
+  const cp=el('button','คัดลอกข้อความส่งลูกค้า');
+  cp.onclick=()=>{const t=`สาขา${String(b.name).replace(/^สาขา/,'')}\n${info}\nแผนที่: ${map}`;navigator.clipboard.writeText(t).then(()=>cp.textContent='คัดลอกแล้ว',()=>{body.append(el('div',t));cp.textContent='เลือกข้อความด้านล่างเพื่อคัดลอก'})};
+  row.append(a,cp);body.append(row);c.append(h,body);out.append(c)}}
+$('find').onclick=search;$('loc').onkeydown=e=>{if(e.key==='Enter')search()};$('svc').onchange=()=>{if($('loc').value)search()};
+$('clear').onclick=()=>editing=null;
+$('save').onclick=async()=>{
+ const p=coords(F.coord.value),name=F.name.value.trim();
+ if(!name||!p){say('ต้องมีชื่อสาขาและพิกัดที่ถูกต้อง');return}
+ const o={name,lat:p[0],lng:p[1]};for(const k of ['addr','travel','hours','tel','service','status'])o[k]=F[k].value.trim();
+ try{const old=editing,id=await put(o);if(old&&old!==id)await del(old);editing=null;$('f').reset();say('บันทึกสาขาแล้ว')}catch(e){fail(e)}};
+$('imp').onclick=async()=>{
+ let ok=0,bad=0;
+ for(const line of $('bulk').value.split('\n').filter(l=>l.trim())){
+  const v=line.split('\t').map(x=>x.trim()),p=coords(v[2]+', '+v[3]);
+  if(!v[0]||!p){bad++;continue}
+  const o={};K.forEach((k,i)=>o[k]=v[i]||'');o.lat=p[0];o.lng=p[1];o.status=o.status==='ปิด'?'ปิด':'เปิด';
+  say('กำลังนำเข้า '+(ok+1));try{await put(o);ok++}catch(e){fail(e);return}}
+ say(`นำเข้า ${ok} สาขา`+(bad?` ข้าม ${bad} แถว (หัวตาราง หรือพิกัดไม่ครบ/ต้องมีทศนิยม)`:''))};
+$('exp').onclick=()=>{const t=data.map(b=>K.map(k=>String(b[k]??'').replace(/[\t\n]+/g,' ')).join('\t')).join('\n');
+ navigator.clipboard.writeText(t).then(()=>say('คัดลอกแล้ว นำไปวางใน Excel ได้'),()=>{$('bulk').value=t;say('คัดลอกจากช่องด้านบน')})};
+$('demo').onclick=()=>{demo=true;data=[['ตัวอย่าง สยาม',13.7456,100.5341],['ตัวอย่าง จตุจักร',13.8036,100.5538],['ตัวอย่าง บางนา',13.6682,100.6045],['ตัวอย่าง เชียงใหม่',18.7883,98.9853]].map((x,i)=>({id:'d'+i,demo:true,name:x[0],lat:x[1],lng:x[2],travel:'ข้อมูลสมมติ',service:'รับคืนเครื่อง, หลังการขาย',status:'เปิด'}));
+ $('state').textContent='กำลังแสดงข้อมูลสมมติ ห้ามส่งให้ลูกค้า โหลดหน้าใหม่เพื่อออก';if(!$('loc').value)$('loc').value='13.7563, 100.5018';render();search()};
+(async()=>{
+ db=window.claude?await window.claude.use('db'):null;
+ if(!db){try{data=JSON.parse(localStorage.getItem('branches'))||[]}catch(e){}ready=true;$('state').textContent='โหมดเครื่องนี้เท่านั้น: ข้อมูลยังไม่แชร์กับคนอื่น';render();return}
+ const t=setTimeout(()=>$('state').textContent='ยังเชื่อมต่อข้อมูลไม่ได้ กรุณารอหรือตรวจอินเทอร์เน็ต',10000);
+ db.collection('branches').limit(1000).onSnapshot(s=>{
+  if(demo&&s.empty)return;demo=false;
+  data=s.docs.map(d=>({...d.data(),id:d.id}));
+  if(!s.metadata.fromCache){clearTimeout(t);ready=true;$('state').textContent=data.length?'ข้อมูลสาขาใช้ร่วมกันทั้งทีม':'ยังไม่มีข้อมูลสาขา เริ่มเพิ่มที่ "จัดการข้อมูลสาขา" ด้านล่าง'}
+  render()},()=>{clearTimeout(t);$('state').textContent='โหลดข้อมูลสาขาไม่ได้'})
+})();
+</script></body></html>
