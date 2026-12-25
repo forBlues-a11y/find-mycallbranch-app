@@ -70,13 +70,17 @@
       color: #334155;
       margin-bottom: 8px;
     }
+    .search-wrapper {
+      position: relative;
+      flex: 1 1 300px;
+    }
     .search-row {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
     }
     .search-input {
-      flex: 1 1 280px;
+      width: 100%;
       border: 1px solid #cbd5e1;
       border-radius: 12px;
       padding: 10px 14px;
@@ -89,6 +93,40 @@
       border-color: #2563eb;
       box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
     }
+    .suggestions-dropdown {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      right: 0;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.15);
+      z-index: 50;
+      max-height: 280px;
+      overflow-y: auto;
+      display: none;
+    }
+    .suggestions-dropdown.open { display: block; }
+    .suggestion-item {
+      padding: 10px 14px;
+      border-bottom: 1px solid #f1f5f9;
+      cursor: pointer;
+      transition: background-color 0.12s;
+    }
+    .suggestion-item:last-child { border-bottom: none; }
+    .suggestion-item:hover { background-color: #eff6ff; }
+    .suggestion-title {
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: #0f172a;
+    }
+    .suggestion-sub {
+      font-size: 0.75rem;
+      color: #64748b;
+      margin-top: 2px;
+    }
+
     .btn {
       border: none;
       border-radius: 12px;
@@ -111,7 +149,7 @@
     .btn-dark:hover { background: #1e293b; }
 
     .status-note {
-      font-size: 0.78rem;
+      font-size: 0.8rem;
       color: #64748b;
       margin-top: 8px;
     }
@@ -354,20 +392,24 @@
   <main class="container">
     <section class="card-panel">
       <label for="searchInput" class="search-label">
-        📍 พิกัด หรือ ลิงก์ Google Maps ของลูกค้า (หรือพิมพ์ชื่อสาขา / จังหวัด / เขต)
+        📍 พิมพ์ชื่อสถานที่, ซอย, ถนน, หมู่บ้าน, ห้าง, BTS/MRT, พิกัด หรือวางลิงก์ Google Maps ของลูกค้า
       </label>
       <div class="search-row">
-        <input
-          id="searchInput"
-          type="text"
-          class="search-input"
-          placeholder="เช่น 13.7563, 100.5018 หรือวางลิงก์ Google Maps เต็ม หรือพิมพ์ 'ขอนแก่น', 'ห้วยขวาง'..."
-        />
-        <button type="button" onclick="handleSearch()" class="btn btn-primary">ค้นหาสาขาใกล้สุด</button>
+        <div class="search-wrapper">
+          <input
+            id="searchInput"
+            type="text"
+            class="search-input"
+            autocomplete="off"
+            placeholder="เช่น ซอยอารีย์, ฟิวเจอร์พาร์ค รังสิต, โชคชัย 4, เซ็นทรัลพระราม 2, 13.7563, 100.5018..."
+          />
+          <div id="suggestionsBox" class="suggestions-dropdown"></div>
+        </div>
+        <button type="button" id="searchBtn" onclick="handleSearch()" class="btn btn-primary">ค้นหาสาขาใกล้สุด</button>
         <button type="button" onclick="resetSearch()" class="btn btn-secondary">ล้างค่า</button>
       </div>
       <p id="coordStatus" class="status-note">
-        * พิกัดลูกค้าใช้คำนวณบนหน้านี้เท่านั้น ไม่ถูกบันทึก ระยะทางเป็นเส้นตรง ให้กดนำทางเพื่อดูเส้นทางจริง
+        * พิมพ์ชื่อซอย ถนน หมู่บ้าน ห้างสรรพสินค้า หรือจุดสังเกต ระบบจะแนะนำสถานที่ให้เลือกเพื่อคำนวณระยะทางที่แม่นยำที่สุด
       </p>
 
       <div class="filter-bar">
@@ -538,7 +580,9 @@
 
     let currentService = "ทั้งหมด";
     let userCoords = null;
+    let locationLabel = "";
     let displayedBranches = [];
+    let debounceTimer = null;
 
     function extractCoords(input) {
       if (!input) return null;
@@ -547,6 +591,9 @@
 
       const dMatch = input.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
       if (dMatch) return { lat: parseFloat(dMatch[1]), lng: parseFloat(dMatch[2]) };
+
+      const qMatch = input.match(/[?&](?:q|query|ll)=(-?\d+\.\d+)[,%2C\s]+(-?\d+\.\d+)/);
+      if (qMatch) return { lat: parseFloat(qMatch[1]), lng: parseFloat(qMatch[2]) };
 
       const plainMatch = input.match(/(-?\d{1,2}\.\d+)[,\s]+(-?\d{1,3}\.\d+)/);
       if (plainMatch) return { lat: parseFloat(plainMatch[1]), lng: parseFloat(plainMatch[2]) };
@@ -564,6 +611,120 @@
       return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
     }
 
+    // แปลงคำย่อซอย/ถนน/สถานที่ไทยให้ระบบแผนที่ค้นหาเจอแม่นยำขึ้น
+    function normalizeThaiQuery(raw) {
+      let q = raw.trim();
+      q = q.replace(/^ซ\./g, "ซอย ").replace(/\sซ\./g, " ซอย ");
+      q = q.replace(/^ถ\./g, "ถนน ").replace(/\sถ\./g, " ถนน ");
+      q = q.replace(/^ม\./g, "หมู่ ").replace(/\sม\./g, " หมู่ ");
+      q = q.replace(/^ต\./g, "ตำบล ").replace(/\sต\./g, " ตำบล ");
+      q = q.replace(/^อ\./g, "อำเภอ ").replace(/\sอ\./g, " อำเภอ ");
+      q = q.replace(/^จ\./g, "จังหวัด ").replace(/\sจ\./g, " จังหวัด ");
+      q = q.replace(/^รพ\./g, "โรงพยาบาล ").replace(/\sรพ\./g, " โรงพยาบาล ");
+      q = q.replace(/^ม\.(?=[ก-๙])/g, "มหาวิทยาลัย");
+      return q;
+    }
+
+    // ค้นหาสถานที่ละเอียดจาก 2 แหล่ง (Photon POI/ซอย/ถนน + Nominatim)
+    async function searchPlacesDetailed(rawQuery) {
+      const q = normalizeThaiQuery(rawQuery);
+      const results = [];
+      const seen = new Set();
+
+      // แหล่งที่ 1: Photon (Komoot) เก่งเรื่องชื่อสถานที่, ซอย, ถนน, ห้าง, หมู่บ้าน ในไทย
+      try {
+        const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=13.7563&lon=100.5018&limit=6`;
+        const res1 = await fetch(photonUrl);
+        if (res1.ok) {
+          const data1 = await res1.json();
+          if (data1 && Array.isArray(data1.features)) {
+            data1.features.forEach(f => {
+              const props = f.properties || {};
+              const coords = f.geometry && f.geometry.coordinates;
+              if (!coords || (props.countrycode && props.countrycode.toUpperCase() !== "TH")) return;
+              const name = props.name || props.street || "";
+              const subParts = [props.street !== name ? props.street : "", props.district, props.city || props.county, props.state].filter(Boolean);
+              const sub = subParts.join(", ");
+              const key = `${coords[1].toFixed(4)},${coords[0].toFixed(4)}`;
+              if (!seen.has(key) && (name || sub)) {
+                seen.add(key);
+                results.push({
+                  title: name || sub,
+                  subtitle: sub || "ประเทศไทย",
+                  lat: coords[1],
+                  lng: coords[0]
+                });
+              }
+            });
+          }
+        }
+      } catch (e) {}
+
+      // แหล่งที่ 2: Nominatim (OpenStreetMap) เสริมข้อมูลที่อยู่และซอยย่อย
+      if (results.length < 5) {
+        try {
+          const nomQuery = q.includes("ไทย") ? q : `${q} ประเทศไทย`;
+          const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=th&accept-language=th&q=${encodeURIComponent(nomQuery)}`;
+          const res2 = await fetch(nomUrl);
+          if (res2.ok) {
+            const data2 = await res2.json();
+            if (Array.isArray(data2)) {
+              data2.forEach(item => {
+                const lat = parseFloat(item.lat);
+                const lng = parseFloat(item.lon);
+                const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+                if (!seen.has(key)) {
+                  seen.add(key);
+                  const parts = (item.display_name || "").split(",").map(s => s.trim());
+                  results.push({
+                    title: parts[0] || q,
+                    subtitle: parts.slice(1, 4).join(", ") || "ประเทศไทย",
+                    lat: lat,
+                    lng: lng
+                  });
+                }
+              });
+            }
+          }
+        } catch (e) {}
+      }
+
+      return results.slice(0, 6);
+    }
+
+    function showSuggestions(items) {
+      const box = document.getElementById("suggestionsBox");
+      if (!items || items.length === 0) {
+        box.classList.remove("open");
+        box.innerHTML = "";
+        return;
+      }
+      box.innerHTML = items.map((item, idx) => `
+        <div class="suggestion-item" onclick='selectSuggestion(${JSON.stringify(item).replace(/'/g, "&#39;")})'>
+          <div class="suggestion-title">📍 ${escapeHtml(item.title)}</div>
+          <div class="suggestion-sub">${escapeHtml(item.subtitle)}</div>
+        </div>
+      `).join("");
+      box.classList.add("open");
+    }
+
+    function hideSuggestions() {
+      const box = document.getElementById("suggestionsBox");
+      box.classList.remove("open");
+    }
+
+    function selectSuggestion(item) {
+      hideSuggestions();
+      const inputEl = document.getElementById("searchInput");
+      const statusEl = document.getElementById("coordStatus");
+      inputEl.value = item.title;
+      userCoords = { lat: item.lat, lng: item.lng };
+      locationLabel = `${item.title} (${item.subtitle})`;
+      statusEl.textContent = `✅ พิกัดอ้างอิง: ${item.title} — ${item.subtitle} (เรียงสาขาใกล้ที่สุดแล้ว)`;
+      statusEl.className = "status-note ok";
+      renderBranches(false);
+    }
+
     function setServiceFilter(service) {
       currentService = service;
       document.querySelectorAll(".filter-btn").forEach(btn => {
@@ -574,45 +735,84 @@
           btn.classList.remove("active");
         }
       });
-      renderBranches();
+      renderBranches(false);
     }
 
-    function handleSearch() {
+    async function handleSearch() {
+      hideSuggestions();
       const raw = document.getElementById("searchInput").value.trim();
       const statusEl = document.getElementById("coordStatus");
+      const searchBtn = document.getElementById("searchBtn");
 
       if (!raw) {
         userCoords = null;
-        statusEl.textContent = "* พิกัดลูกค้าใช้คำนวณบนหน้านี้เท่านั้น ไม่ถูกบันทึก ระยะทางเป็นเส้นตรง ให้กดนำทางเพื่อดูเส้นทางจริง";
+        locationLabel = "";
+        statusEl.textContent = "* พิมพ์ชื่อซอย ถนน หมู่บ้าน ห้างสรรพสินค้า หรือจุดสังเกต ระบบจะแนะนำสถานที่ให้เลือกเพื่อคำนวณระยะทางที่แม่นยำที่สุด";
         statusEl.className = "status-note";
-        renderBranches();
+        renderBranches(false);
         return;
       }
 
       if (raw.includes("maps.app.goo.gl") || raw.includes("goo.gl/maps")) {
         userCoords = null;
-        statusEl.textContent = "⚠️ ลิงก์ย่อ (maps.app.goo.gl) ไม่แสดงตัวเลขพิกัด กรุณาเปิดลิงก์ในแท็บใหม่แล้วคัดลอก URL ยาวจากแถบด้านบนมาวาง หรือพิมพ์ชื่อพื้นที่แทนครับ";
+        locationLabel = "";
+        statusEl.textContent = "⚠️ ลิงก์ย่อ (maps.app.goo.gl) ไม่แสดงตัวเลขพิกัด กรุณาเปิดลิงก์ในแท็บใหม่แล้วคัดลอก URL ยาวมาวาง หรือพิมพ์ชื่อซอย/สถานที่จากแผนที่แทนครับ";
         statusEl.className = "status-note warn";
-        renderBranches();
+        renderBranches(false);
         return;
       }
 
       const coords = extractCoords(raw);
       if (coords) {
         userCoords = coords;
-        statusEl.textContent = `✅ พบพิกัดลูกค้า (${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}) — เรียงลำดับจากสาขาที่ใกล้ที่สุดแล้ว`;
+        locationLabel = `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`;
+        statusEl.textContent = `✅ พบพิกัดลูกค้า (${locationLabel}) — เรียงลำดับจากสาขาที่ใกล้ที่สุดแล้ว`;
         statusEl.className = "status-note ok";
-      } else {
-        userCoords = null;
-        statusEl.textContent = `🔍 ค้นหาด้วยคำสำคัญ: "${raw}"`;
-        statusEl.className = "status-note info";
+        renderBranches(false);
+        return;
       }
-      renderBranches();
+
+      searchBtn.disabled = true;
+      searchBtn.textContent = "กำลังค้นหา...";
+      statusEl.textContent = `⏳ กำลังค้นหาสถานที่/ซอย "${raw}" ...`;
+      statusEl.className = "status-note info";
+
+      try {
+        const places = await searchPlacesDetailed(raw);
+        if (places.length > 0) {
+          const top = places[0];
+          userCoords = { lat: top.lat, lng: top.lng };
+          locationLabel = `${top.title} (${top.subtitle})`;
+          statusEl.textContent = `✅ พบสถานที่: ${top.title} (${top.subtitle}) — เรียงสาขาใกล้ที่สุดแล้ว${places.length > 1 ? " (คลิกช่องค้นหาเพื่อเลือกจุดอื่นที่ใกล้เคียงได้)" : ""}`;
+          statusEl.className = "status-note ok";
+          renderBranches(false);
+          if (places.length > 1) {
+            showSuggestions(places);
+          }
+        } else {
+          userCoords = null;
+          locationLabel = "";
+          statusEl.textContent = `🔍 ไม่พบชื่อสถานที่ "${raw}" บนแผนที่ — แสดงผลการค้นหาจากข้อความในข้อมูลสาขาแทน`;
+          statusEl.className = "status-note warn";
+          renderBranches(true);
+        }
+      } catch (err) {
+        userCoords = null;
+        locationLabel = "";
+        statusEl.textContent = `🔍 ค้นหาจากข้อความ "${raw}" ในรายชื่อสาขา`;
+        statusEl.className = "status-note warn";
+        renderBranches(true);
+      } finally {
+        searchBtn.disabled = false;
+        searchBtn.textContent = "ค้นหาสาขาใกล้สุด";
+      }
     }
 
     function resetSearch() {
+      hideSuggestions();
       document.getElementById("searchInput").value = "";
       userCoords = null;
+      locationLabel = "";
       setServiceFilter("ทั้งหมด");
       handleSearch();
     }
@@ -641,7 +841,7 @@
         .replace(/"/g, "&quot;");
     }
 
-    function renderBranches() {
+    function renderBranches(forceTextFilter = false) {
       const rawSearch = document.getElementById("searchInput").value.trim().toLowerCase();
       document.getElementById("totalBadge").textContent = branches.length;
 
@@ -657,7 +857,7 @@
         list = list.filter(b => (b.services || "").includes(currentService));
       }
 
-      if (rawSearch && !userCoords && !rawSearch.includes("maps.app.goo.gl") && !rawSearch.includes("goo.gl/maps")) {
+      if (forceTextFilter && rawSearch && !rawSearch.includes("maps.app.goo.gl") && !rawSearch.includes("goo.gl/maps")) {
         list = list.filter(b =>
           (b.name || "").toLowerCase().includes(rawSearch) ||
           (b.address || "").toLowerCase().includes(rawSearch) ||
@@ -753,7 +953,7 @@
           else branches.push(newItem);
         }
       });
-      renderBranches();
+      renderBranches(false);
       showToast("นำเข้าข้อมูลเรียบร้อยแล้ว!");
     }
 
@@ -764,11 +964,34 @@
       });
     }
 
-    document.getElementById("searchInput").addEventListener("keypress", function(e) {
+    const searchInputEl = document.getElementById("searchInput");
+
+    // ระบบ Autocomplete แนะนำสถานที่/ซอยแบบเรียลไทม์ขณะพิมพ์
+    searchInputEl.addEventListener("input", function() {
+      clearTimeout(debounceTimer);
+      const val = this.value.trim();
+      if (val.length < 3 || extractCoords(val) || val.includes("http")) {
+        hideSuggestions();
+        return;
+      }
+      debounceTimer = setTimeout(async () => {
+        const places = await searchPlacesDetailed(val);
+        showSuggestions(places);
+      }, 400);
+    });
+
+    searchInputEl.addEventListener("keypress", function(e) {
       if (e.key === "Enter") handleSearch();
     });
 
-    renderBranches();
+    // ปิดรายการแนะนำเมื่อคลิกพื้นที่อื่น
+    document.addEventListener("click", function(e) {
+      if (!e.target.closest(".search-wrapper")) {
+        hideSuggestions();
+      }
+    });
+
+    renderBranches(false);
   </script>
 </body>
 </html>
